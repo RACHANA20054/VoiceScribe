@@ -1,0 +1,30 @@
+# Render Blueprint - deploys the Spring Boot backend from the Dockerfile.
+# Dashboard: New + > Blueprint > pick this repo. Secrets marked `sync: false`
+# are prompted for on first deploy (they are never stored in git).
+services:
+  - type: web
+    name: speech-to-text-api
+    runtime: docker
+    # Both paths are relative to the repository root.
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    region: singapore          # closest Render region to India; keep it near your Railway region
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    envVars:
+      # jdbc:mysql://<railway-tcp-proxy-host>:<port>/railway?sslMode=PREFERRED&serverTimezone=UTC&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      # Your Vercel URL, e.g. https://speech-to-text.vercel.app (comma separate several origins, no trailing slash)
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: JPA_DDL_AUTO
+        value: update
+      # Render injects PORT automatically; the app reads it via server.port=${PORT:8080}.
+      - key: JAVA_OPTS
+        value: -Xmx350m -XX:+UseSerialGC
