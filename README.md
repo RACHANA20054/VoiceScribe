@@ -10,7 +10,10 @@ stores every transcription in MySQL, and lets you search, edit, copy, download a
 | Database | MySQL 8 | Railway |
 | Speech-to-text | Browser Web Speech API (`en-IN`, `hi-IN`) | - (runs in the browser) |
 
-**Live demo:** _add your Vercel URL here_ · **API:** _add your Render URL here_
+**Live demo:** https://voice-scribe-delta.vercel.app · **API:** https://voicescribe-g7mx.onrender.com
+
+> The backend runs on a free Render instance that sleeps when idle, so the **first load can take up to a minute**.
+> Use Chrome, Edge or Safari for the microphone (Firefox does not support the Web Speech API).
 
 ## Features
 
@@ -25,11 +28,20 @@ stores every transcription in MySQL, and lets you search, edit, copy, download a
 - Dark mode (remembers your choice), toast notifications, responsive layout
 - Validation on client and server, uniform JSON error responses
 
+## Speech recognition approach
+
+The app uses the browser's **Web Speech API**. It is free, needs no API key or extra server, and streams interim
+results while the user is still speaking, which gives true real-time feedback on free hosting tiers.
+
+Trade-offs: it works only in Chrome, Edge and Safari; audio is processed by the browser vendor's speech service;
+and Hinglish mode uses the `en-IN` engine, which writes Hindi words in Roman script (there is no true
+code-switching). A self-hosted streaming engine (for example faster-whisper or Vosk behind a WebSocket) is the
+planned upgrade path. See [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md) for the full comparison.
+
 ## Documentation
 
 - [Architecture, ER diagram, API flow and sequence diagrams](docs/ARCHITECTURE.md)
 - [Design decisions, speech-recognition choice, scalability, challenges, future work](docs/DESIGN_DECISIONS.md)
-- [Interview questions and answers](docs/INTERVIEW_GUIDE.md)
 
 ## Project structure
 
@@ -39,7 +51,7 @@ speech-to-text-app/
 ├── render.yaml                      # Render blueprint (backend)
 ├── database/
 │   └── schema.sql                   # MySQL DDL
-├── docs/                            # architecture, decisions, interview guide
+├── docs/                            # architecture diagrams and design decisions
 ├── backend/
 │   ├── Dockerfile
 │   ├── pom.xml
@@ -94,7 +106,8 @@ mysql -u root -p < database/schema.sql
 ```bash
 cd backend
 # Defaults connect to root with an empty password on localhost:3306. Override if yours differs:
-# export DB_USERNAME=root DB_PASSWORD=secret
+# export DB_USERNAME=root DB_PASSWORD=secret        (macOS / Linux)
+# $env:DB_USERNAME="root"; $env:DB_PASSWORD="secret"  (Windows PowerShell)
 mvn spring-boot:run
 # API on http://localhost:8080 - health: http://localhost:8080/actuator/health
 ```
@@ -103,7 +116,7 @@ mvn spring-boot:run
 
 ```bash
 cd frontend
-cp .env.example .env        # VITE_API_BASE_URL=http://localhost:8080
+cp .env.example .env        # Windows: copy .env.example .env  (VITE_API_BASE_URL=http://localhost:8080)
 npm install
 npm run dev                 # http://localhost:5173
 ```
@@ -124,7 +137,7 @@ cd frontend && npm test      # Vitest unit tests (language detector)
 | `DB_URL` | yes (prod) | `jdbc:mysql://HOST:PORT/railway?sslMode=PREFERRED&serverTimezone=UTC&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci` | JDBC URL |
 | `DB_USERNAME` | yes (prod) | `root` | DB user |
 | `DB_PASSWORD` | yes (prod) | _(secret)_ | DB password |
-| `CORS_ALLOWED_ORIGINS` | yes (prod) | `https://your-app.vercel.app` | Comma-separated allowed frontend origins, no trailing slash |
+| `CORS_ALLOWED_ORIGINS` | yes (prod) | `https://voice-scribe-delta.vercel.app` | Comma-separated allowed frontend origins, no trailing slash |
 | `JPA_DDL_AUTO` | no | `update` | Use `validate` once you run `schema.sql` yourself |
 | `JAVA_OPTS` | no | `-Xmx350m -XX:+UseSerialGC` | JVM flags (512 MB instance) |
 | `PORT` | no | set by Render | HTTP port (default 8080) |
@@ -134,7 +147,7 @@ cd frontend && npm test      # Vitest unit tests (language detector)
 
 | Variable | Example | Purpose |
 |----------|---------|---------|
-| `VITE_API_BASE_URL` | `https://speech-to-text-api.onrender.com` | Backend origin (no trailing slash, no `/api`). Baked in at **build** time - redeploy after changing it. |
+| `VITE_API_BASE_URL` | `https://voicescribe-g7mx.onrender.com` | Backend origin (no trailing slash, no `/api`). Baked in at **build** time - redeploy after changing it. |
 
 ## REST API
 
@@ -163,20 +176,22 @@ Deploy in this order, because each step needs a value from the previous one.
 ### 1. Railway - MySQL
 
 1. Railway → **New Project → Provision MySQL**.
-2. Open the MySQL service → **Variables** and note `MYSQLUSER`, `MYSQLPASSWORD` and `MYSQLDATABASE` (usually `railway`).
-3. Render is outside Railway's private network, so enable public access: service **Settings → Networking → TCP Proxy** (port 3306). Railway shows a host and port such as `something.proxy.rlwy.net:12345`.
+2. Open the MySQL service → **Settings → Networking → Add Public Access** (port 3306), then deploy the staged change.
+   Render is outside Railway's private network, so the private `mysql.railway.internal` address cannot be used.
+   Railway shows a public host and port such as `something.proxy.rlwy.net:12345`.
+3. Note the password from the **Variables** tab (`MYSQLPASSWORD`) and the database name (`railway`).
 4. Build the JDBC URL:
    `jdbc:mysql://<proxy-host>:<proxy-port>/railway?sslMode=PREFERRED&serverTimezone=UTC&characterEncoding=UTF-8&connectionCollation=utf8mb4_unicode_ci`
 5. The table is created on first start (`JPA_DDL_AUTO=update`). To create it yourself instead, run `database/schema.sql` **without its first two lines** (`CREATE DATABASE` / `USE`) against the `railway` database.
 
-Check Railway's current plan and credit limits before relying on it for a long-lived demo.
-
 ### 2. Render - backend
 
 1. Push the repo to GitHub.
-2. Render → **New + → Blueprint** → select the repo (it reads [`render.yaml`](render.yaml)).
-   Manual alternative: **New + → Web Service**, runtime **Docker**, Dockerfile path `./backend/Dockerfile`, Docker context `./backend`, health check path `/actuator/health`.
-3. Set the secret environment variables: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and (for now) `CORS_ALLOWED_ORIGINS=http://localhost:5173`.
+2. Render → **New + → Web Service**, connect the repo, runtime **Docker**.
+   Under **Advanced**: Dockerfile path `./backend/Dockerfile`, Docker build context `./backend`, health check path `/actuator/health`.
+   (Alternatively use **New + → Blueprint**, which reads [`render.yaml`](render.yaml).)
+3. Set the environment variables: `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JAVA_OPTS` and `CORS_ALLOWED_ORIGINS`
+   (use `http://localhost:5173` until the frontend is deployed).
 4. After the deploy, open `https://<your-service>.onrender.com/actuator/health` - expect `{"status":"UP"}`.
 
 Free Render services sleep when idle, so the first request can take 30-60 seconds. The frontend pings the API on load to wake it.
@@ -186,23 +201,12 @@ Free Render services sleep when idle, so the first request can take 30-60 second
 1. Vercel → **Add New → Project** → import the repo.
 2. **Root Directory:** `frontend`. Framework preset: **Vite** (build `npm run build`, output `dist`). [`vercel.json`](frontend/vercel.json) adds the SPA rewrite and a microphone permissions header.
 3. **Environment Variables:** `VITE_API_BASE_URL=https://<your-service>.onrender.com`
-4. Deploy and note the URL (e.g. `https://voicescribe.vercel.app`).
+4. Deploy and note the URL.
 
 ### 4. Close the loop (CORS)
 
-Back in Render, set `CORS_ALLOWED_ORIGINS=https://voicescribe.vercel.app` (comma-separate extra origins) and let it redeploy.
+Back in Render, set `CORS_ALLOWED_ORIGINS` to the exact Vercel URL (comma-separate extra origins) and let it redeploy.
 Vercel *preview* URLs are different origins, so add them too if you want to test previews.
-
-### Publishing to GitHub
-
-```bash
-git init
-git add .
-git commit -m "Real-time speech-to-text app"
-git branch -M main
-git remote add origin https://github.com/<your-username>/<repo-name>.git
-git push -u origin main
-```
 
 ## Troubleshooting
 
@@ -211,9 +215,9 @@ git push -u origin main
 | "Your browser does not support live speech recognition" | Use Chrome, Edge or Safari; Firefox lacks the API |
 | Microphone permission error | Allow the mic in the address-bar site settings; the site must be `https://` or `localhost` |
 | Browser console shows a CORS error | `CORS_ALLOWED_ORIGINS` on Render must exactly match the Vercel URL (scheme included, no trailing slash) |
-| Dashboard says "Cannot reach the server" | Wrong `VITE_API_BASE_URL` (redeploy Vercel after changing it) or Render is still waking up |
+| Dashboard says "Cannot reach the server" or the badge says "API offline" | Wrong `VITE_API_BASE_URL` (redeploy Vercel after changing it), or Render is still waking up |
 | Hindi text shows as `???` in MySQL | Table/connection not utf8mb4 - keep `characterEncoding` and `connectionCollation` in `DB_URL` |
-| `Communications link failure` on Render | Railway TCP proxy not enabled, or host/port wrong in `DB_URL` |
+| `Communications link failure` / `UnknownHostException` on Render | Railway public access not enabled, or the private host / wrong port is used in `DB_URL` |
 | Out-of-memory on Render | Keep `JAVA_OPTS=-Xmx350m` on the 512 MB plan |
 
 ## Known limitations
@@ -221,7 +225,3 @@ git push -u origin main
 - The Web Speech API works in Chrome / Edge / Safari only, sends audio to the browser vendor's speech service, and has no true Hindi-English code-switching (details in [DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md#1-which-speech-recognition-option-and-why)).
 - No authentication: all visitors share one history.
 - Language detection is a heuristic, not a model.
-
-## License
-
-MIT - free to use for learning and interviews.
